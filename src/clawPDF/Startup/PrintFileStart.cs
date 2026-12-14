@@ -1,5 +1,6 @@
 ﻿using System.IO;
 using clawSoft.clawPDF.Assistants;
+using clawSoft.clawPDF.Helper;
 using clawSoft.clawPDF.PrintFile;
 using System.Windows;
 using NLog;
@@ -20,6 +21,9 @@ namespace clawSoft.clawPDF.Startup
         public string PrintFile { get; }
         public string PrinterName { get; }
         private string SnapshotTitle { get; }
+        public string WordPages { get; set; }
+        public string OutputDirectory { get; set; }
+        public string ProfileGuid { get; set; }
 
         public bool Run()
         {
@@ -37,11 +41,21 @@ namespace clawSoft.clawPDF.Startup
                 return false;
             }
 
+            if (!string.IsNullOrEmpty(ProfileGuid) && SettingsHelper.Settings.GetProfileByGuid(ProfileGuid) == null)
+            {
+                _logger.Error("Unknown conversion profile: {0}", ProfileGuid);
+                return false;
+            }
+
             if (SnapshotTitle != null)
             {
                 try
                 {
-                    if (new PrintCommand(PrintFile, PrinterName).PrintWordSnapshot(SnapshotTitle)) return true;
+                    var command = new PrintCommand(PrintFile, PrinterName)
+                    {
+                        WordPages = WordPages, OutputDirectory = OutputDirectory, ProfileGuid = ProfileGuid
+                    };
+                    if (command.PrintWordSnapshot(SnapshotTitle)) return true;
                     MessageBox.Show("Word 矢量打印失败，请检查文档和 Word 是否可正常打开。", "clawPDF", MessageBoxButton.OK, MessageBoxImage.Error);
                     return false;
                 }
@@ -59,7 +73,10 @@ namespace clawSoft.clawPDF.Startup
                 }
             }
 
-            var printFileAssistant = new PrintFileAssistant(PrinterName);
+            var printFileAssistant = new PrintFileAssistant(PrinterName)
+            {
+                OutputDirectory = OutputDirectory, ProfileGuid = ProfileGuid
+            };
 
             if (!printFileAssistant.AddFile(PrintFile))
             {

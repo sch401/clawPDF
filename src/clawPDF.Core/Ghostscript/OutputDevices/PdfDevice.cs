@@ -107,7 +107,9 @@ namespace clawSoft.clawPDF.Core.Ghostscript.OutputDevices
                     break;
             }
 
-            parameters.Add("-sPDFACompatibilityPolicy=1");
+            // Ghostscript expects an integer policy. A string leaves the default
+            // fallback to ordinary PDF enabled when it encounters incompatible metadata.
+            parameters.Add("-dPDFACompatibilityPolicy=1");
 
             parameters.Add("-sOutputICCProfile=" + iccFile);
 

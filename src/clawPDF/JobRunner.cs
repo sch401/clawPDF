@@ -20,11 +20,11 @@ namespace clawSoft.clawPDF
     /// </summary>
     internal class JobRunner
     {
-        private static JobRunner _instance;
+        private readonly object _workerLock = new object();
 
         private readonly Logger _logger = LogManager.GetCurrentClassLogger();
 
-        private bool _managePrintJobs;
+        private volatile bool _managePrintJobs;
         private ISynchronizedThread _processingThread;
 
         private JobRunner()
@@ -34,16 +34,7 @@ namespace clawSoft.clawPDF
 
         private Action ManagePrintJobsAction { get; }
 
-        public static JobRunner Instance
-        {
-            get
-            {
-                if (_instance == null)
-                    _instance = new JobRunner();
-
-                return _instance;
-            }
-        }
+        public static JobRunner Instance { get; } = new JobRunner();
 
         public void ManagePrintJobs()
         {
@@ -58,22 +49,24 @@ namespace clawSoft.clawPDF
 
         private void JobInfoQueue_OnNewJobInfo(object sender, NewJobInfoEventArgs e)
         {
-            if (_processingThread == null) StartProcessing();
+            StartProcessing();
         }
 
         private void StartProcessing()
         {
-            if (JobInfoQueue.Instance.IsEmpty && !_managePrintJobs) return;
-
-            _processingThread = new SynchronizedThread(ProcessJobs) { Name = "ProcessingThread" };
-            _processingThread.SetApartmentState(ApartmentState.STA);
-
-            ThreadManager.Instance.StartSynchronizedThread(_processingThread);
+            lock (_workerLock)
+            {
+                if (_processingThread != null || (JobInfoQueue.Instance.IsEmpty && !_managePrintJobs)) return;
+                _processingThread = new SynchronizedThread(ProcessJobs) { Name = "ProcessingThread" };
+                _processingThread.SetApartmentState(ApartmentState.STA);
+                ThreadManager.Instance.StartSynchronizedThread(_processingThread);
+            }
         }
 
         [STAThread]
         private void ProcessJobs()
         {
+            var drained = false;
             try
             {
                 while (!JobInfoQueue.Instance.IsEmpty || _managePrintJobs)
@@ -119,6 +112,7 @@ namespace clawSoft.clawPDF
                         if (ManagePrintJobsAction != null)
                             ManagePrintJobsAction();
                     }
+                drained = true;
             }
             catch (Exception ex)
             {
@@ -126,10 +120,9 @@ namespace clawSoft.clawPDF
             }
             finally
             {
-                if (!JobInfoQueue.Instance.IsEmpty)
-                    _logger.Warn("Processing finishes while there are print jobs left.");
-
-                _processingThread = null;
+                lock (_workerLock) _processingThread = null;
+                // A submission may have arrived after the loop observed an empty queue.
+                if (drained) StartProcessing();
             }
         }
 

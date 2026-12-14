@@ -29,7 +29,8 @@ namespace clawSoft.clawPDF.Workflow
         SetFtpPassword,
         Convert,
         AbortedByUser,
-        Finished
+        Finished,
+        Failed
     }
 
     /// <summary>
@@ -173,11 +174,17 @@ namespace clawSoft.clawPDF.Workflow
             if (Job.Profile.ShowProgress)
                 ShowConversionProgress();
 
-            Job.RunJob();
+            var state = Job.RunJob();
+            if (state == JobState.Cancelled)
+                WorkflowStep = WorkflowStep.AbortedByUser;
+            else if (!Job.Success)
+            {
+                WorkflowStep = WorkflowStep.Failed;
+                NotifyUserAboutFailedJob();
+            }
+            else
+                WorkflowStep = WorkflowStep.Finished;
 
-            if (!Job.Success) NotifyUserAboutFailedJob();
-
-            WorkflowStep = WorkflowStep.Finished;
             OnJobFinished(EventArgs.Empty);
         }
 

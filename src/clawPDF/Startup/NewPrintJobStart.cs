@@ -3,7 +3,6 @@ using System.IO;
 using clawSoft.clawPDF.Core.Jobs;
 using clawSoft.clawPDF.Core.Settings;
 using clawSoft.clawPDF.Helper;
-using clawSoft.clawPDF.Utilities.IO;
 using NLog;
 
 namespace clawSoft.clawPDF.Startup
@@ -61,9 +60,7 @@ namespace clawSoft.clawPDF.Startup
             var ji = new JobInfo(infFile, applicationSettings.TitleReplacement);
 
             var jobName = Path.GetFileNameWithoutExtension(infFile);
-            var jobFolder = Path.Combine(spoolFolder, jobName);
-
-            jobFolder = new UniqueDirectory(jobFolder).MakeUniqueDirectory();
+            var jobFolder = Path.Combine(spoolFolder, Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(jobFolder);
 
             foreach (var sourceFile in ji.SourceFiles)

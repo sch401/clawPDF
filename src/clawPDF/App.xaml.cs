@@ -12,7 +12,6 @@ using clawSoft.clawPDF.Shared.Helper.Logging;
 using clawSoft.clawPDF.Startup;
 using clawSoft.clawPDF.Threading;
 using clawSoft.clawPDF.Utilities.Communication;
-using clawSoft.clawPDF.Utilities.Registry;
 using NLog;
 using Application = System.Windows.Forms.Application;
 
@@ -47,40 +46,12 @@ namespace clawSoft.clawPDF
             catch (Exception ex)
             {
                 Logger.Error(ex, "There was an error while starting clawPDF");
+                Environment.ExitCode = 1;
             }
             finally
             {
-                if (string.Join(" ", e.Args).ToLower().Contains("/printfile="))
-                {
-                    var defaultProfile = RegistryUtility.ReadRegistryValue(@"Software\clawSoft\clawPDF\Batch", "DefaultProfileGuid");
-
-                    globalMutex.Release();
-                    Logger.Debug("Ending clawPDF");
-
-                    if (!string.IsNullOrEmpty(defaultProfile))
-                    {
-                        Thread.Sleep(5000);
-                        var settings = SettingsHelper.Settings;
-                        var printerDefaultProfileGuid = RegistryUtility.ReadRegistryValue(@"Software\clawSoft\clawPDF\Batch", "PrinterDefaultProfileGuid");
-                        var primaryPrinter = settings.ApplicationSettings.PrimaryPrinter;
-                        settings.ApplicationSettings.LastUsedProfileGuid = defaultProfile;
-                        RegistryUtility.DeleteRegistryValue(@"Software\clawSoft\clawPDF\Batch", "DefaultProfileGuid");
-                        RegistryUtility.DeleteRegistryValue(@"Software\clawSoft\clawPDF\Batch", "PrinterDefaultProfileGuid");
-
-                        foreach (var printer in settings.ApplicationSettings.PrinterMappings)
-                        {
-                            if (printer.PrinterName == primaryPrinter)
-                            {
-                                printer.ProfileGuid = printerDefaultProfileGuid;
-                            }
-                        }
-
-                        SettingsHelper.ApplySettings(settings);
-                        SettingsHelper.SaveSettings();
-                    }
-                }
-
-                Environment.Exit(0);
+                globalMutex.Release();
+                Environment.Exit(Environment.ExitCode);
             }
         }
 
@@ -100,7 +71,7 @@ namespace clawSoft.clawPDF
             // PrintFile needs to be started before initializing the JonbInfoQueue
             if (appStart is PrintFileStart)
             {
-                appStart.Run();
+                if (!appStart.Run()) Environment.ExitCode = 1;
                 return;
             }
 
@@ -135,8 +106,6 @@ namespace clawSoft.clawPDF
 
         private bool InitializeJobInfoQueue()
         {
-            JobInfoQueue.Init();
-
             if (!JobInfoQueue.Instance.SpoolFolderIsAccessible())
             {
                 var repairSpoolFolderAssistant = new RepairSpoolFolderAssistant();

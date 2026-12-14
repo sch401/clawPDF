@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text.RegularExpressions;
 using clawSoft.clawPDF.Core.Jobs;
 using clawSoft.clawPDF.PDFProcessing;
 using clawSoft.clawPDF.Shared.Helper;
@@ -15,6 +16,7 @@ namespace clawSoft.clawPDF.PrintFile
         Print,
         PrintTo,
         ExportWordPdf,
+        DirectImport,
         Unprintable
     }
 
@@ -57,6 +59,13 @@ namespace clawSoft.clawPDF.PrintFile
                 return;
             }
 
+            if (extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".ps", StringComparison.OrdinalIgnoreCase))
+            {
+                CommandType = PrintType.DirectImport;
+                return;
+            }
+
             if (!SupportsPrint() && !SupportsPrintTo())
                 CommandType = PrintType.Unprintable;
             else
@@ -76,6 +85,9 @@ namespace clawSoft.clawPDF.PrintFile
         public bool RequiresDefaultPrinter => CommandType == PrintType.Print;
 
         public string Printer { get; }
+        public string WordPages { get; set; }
+        public string OutputDirectory { get; set; }
+        public string ProfileGuid { get; set; }
 
         /// <summary>
         ///     Prints the file.
@@ -93,19 +105,24 @@ namespace clawSoft.clawPDF.PrintFile
         /// <returns>true, if printing was successful</returns>
         public bool Print(TimeSpan processTimeout)
         {
+            Successful = false;
             if (CommandType == PrintType.Unprintable)
                 throw new InvalidOperationException("File is not printable");
 
-            if (CommandType == PrintType.ExportWordPdf)
+            if (CommandType == PrintType.ExportWordPdf || CommandType == PrintType.DirectImport)
             {
                 try
                 {
-                    ExportWordPdf();
+                    if (CommandType == PrintType.DirectImport)
+                        Submit(Filename, null, Path.GetExtension(Filename).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
+                            ? PDFProcessor.GetNumberOfPages(Filename) : 1);
+                    else
+                        ExportWordPdf();
                     Successful = true;
                 }
                 catch (Exception ex)
                 {
-                    Logger.Error(ex, "Native Word PDF export failed.");
+                    Logger.Error(ex, "Could not submit the document.");
                     return false;
                 }
                 return Successful;
@@ -115,7 +132,9 @@ namespace clawSoft.clawPDF.PrintFile
             if (CommandType == PrintType.Print && Printer != printerHelper.GetDefaultPrinter())
                 throw new InvalidOperationException("The default printer needs to be set in order to print this file");
 
-            var p = ProcessWrapperFactory.BuildProcessWrapper(new ProcessStartInfo(Filename));
+            var printFile = string.IsNullOrEmpty(ProfileGuid) && string.IsNullOrEmpty(OutputDirectory)
+                ? Filename : PrepareShellPrint(JobInfoQueue.Instance.TempFolder);
+            var p = ProcessWrapperFactory.BuildProcessWrapper(new ProcessStartInfo(printFile));
 
             if (SupportsPrintTo())
             {
@@ -151,6 +170,11 @@ namespace clawSoft.clawPDF.PrintFile
                 );
                 return false;
             }
+            finally
+            {
+                if (!Successful && printFile != Filename)
+                    CleanShellPrint(printFile);
+            }
 
             return Successful;
         }
@@ -173,39 +197,19 @@ namespace clawSoft.clawPDF.PrintFile
         {
             var tempFolder = Path.Combine(Path.GetTempPath(), "clawPDF-Word-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempFolder);
-            var pdfFile = Path.Combine(tempFolder, Path.GetFileNameWithoutExtension(Filename) + ".pdf");
-            string infFile = null;
-            var submitted = false;
+            var pdfFile = Path.Combine(tempFolder, "document.pdf");
             try
             {
                 if (documentTitle == null)
                     WordPdfExporter.Export(Filename, pdfFile);
+                else if (WordPages != null)
+                    WordPdfExporter.ExportPages(Filename, pdfFile, WordPages);
                 else
                     WordPdfExporter.ExportSnapshot(Filename, pdfFile);
-                infFile = PsFileHelper.TransformToInfFile(pdfFile, JobInfoQueue.Instance.SpoolFolder, Printer);
-                if (string.IsNullOrEmpty(infFile))
-                    throw new IOException("Could not queue the PDF exported by Word.");
-
-                var jobInfo = new JobInfo(infFile);
-                jobInfo.SourceFiles[0].DocumentTitle = documentTitle ?? Filename;
-                jobInfo.SourceFiles[0].TotalPages = PDFProcessor.GetNumberOfPages(pdfFile);
-                jobInfo.SaveInf();
-
-                var executable = typeof(PrintCommand).Assembly.Location;
-                var process = ProcessWrapperFactory.BuildProcessWrapper(new ProcessStartInfo(executable)
-                {
-                    Arguments = "/InfoDataFile=\"" + infFile + "\"",
-                    WorkingDirectory = Path.GetDirectoryName(executable),
-                    UseShellExecute = false
-                });
-                // The PDF is already copied to the spool; its normal job lifecycle owns that copy.
-                process.Start();
-                submitted = true;
+                Submit(pdfFile, documentTitle, PDFProcessor.GetNumberOfPages(pdfFile));
             }
             finally
             {
-                if (!submitted && !string.IsNullOrEmpty(infFile))
-                    new JobInfo(infFile).Delete(true);
                 try
                 {
                     File.Delete(pdfFile);
@@ -215,6 +219,99 @@ namespace clawSoft.clawPDF.PrintFile
                 {
                     Logger.Warn(ex, "Could not remove temporary Word export files.");
                 }
+            }
+        }
+
+        private void Submit(string input, string snapshotTitle, int pages)
+        {
+            var title = Path.GetFileName(snapshotTitle ?? Filename);
+            if (snapshotTitle == null || WordPdfExporter.IsWordDocument(title))
+                title = Path.GetFileNameWithoutExtension(title);
+
+            var source = new SourceFileInfo
+            {
+                PrinterName = Printer,
+                DocumentTitle = title,
+                OriginalFile = snapshotTitle == null ? Path.GetFullPath(Filename) : null,
+                TotalPages = pages,
+                OutputDirectory = OutputDirectory,
+                ProfileGuid = ProfileGuid
+            };
+            var infFile = PsFileHelper.TransformToInfFile(input, JobInfoQueue.Instance.SpoolFolder, source);
+            if (string.IsNullOrEmpty(infFile))
+                throw new IOException("Could not queue the document.");
+
+            try
+            {
+                var executable = typeof(PrintCommand).Assembly.Location;
+                ProcessWrapperFactory.BuildProcessWrapper(new ProcessStartInfo(executable)
+                {
+                    Arguments = "/InfoDataFile=\"" + infFile + "\"",
+                    WorkingDirectory = Path.GetDirectoryName(executable),
+                    UseShellExecute = false
+                }).Start();
+            }
+            catch
+            {
+                new JobInfo(infFile).Delete(true);
+                throw;
+            }
+        }
+
+        // A shell print verb crosses into another application. Correlate the returning
+        // driver job by its unique filename, never by whichever print job arrives first.
+        private string PrepareShellPrint(string tempFolder)
+        {
+            var id = "clawPDF_" + Guid.NewGuid().ToString("N");
+            var folder = Path.Combine(tempFolder, id);
+            Directory.CreateDirectory(folder);
+            var copy = Path.Combine(folder, id + Path.GetExtension(Filename));
+            try
+            {
+                File.Copy(Filename, copy);
+                File.WriteAllLines(Path.Combine(folder, "options.txt"),
+                    new[] { Printer, Path.GetFullPath(Filename), ProfileGuid, OutputDirectory });
+                return copy;
+            }
+            catch
+            {
+                CleanShellPrint(copy);
+                throw;
+            }
+        }
+
+        internal static void ApplyShellOptions(JobInfo job, string tempFolder)
+        {
+            var source = job.SourceFiles[0];
+            var match = Regex.Match(source.DocumentTitle ?? "", @"clawPDF_[a-f0-9]{32}", RegexOptions.IgnoreCase);
+            if (!match.Success) return;
+            var folder = Path.Combine(tempFolder, match.Value);
+            var options = Path.Combine(folder, "options.txt");
+            if (!File.Exists(options)) return;
+            var values = File.ReadAllLines(options);
+            if (values.Length != 4 || !string.Equals(values[0], source.PrinterName, StringComparison.OrdinalIgnoreCase)) return;
+            source.OriginalFile = values[1];
+            source.DocumentTitle = Path.GetFileNameWithoutExtension(source.OriginalFile);
+            job.Metadata.PrintJobName = source.DocumentTitle;
+            source.ProfileGuid = values[2];
+            source.OutputDirectory = values[3];
+            job.SaveInf();
+            CleanShellPrint(Path.Combine(folder, match.Value + Path.GetExtension(source.OriginalFile)));
+        }
+
+        private static void CleanShellPrint(string copy)
+        {
+            try
+            {
+                var folder = Path.GetDirectoryName(copy);
+                File.Delete(copy);
+                File.Delete(Path.Combine(folder, "options.txt"));
+                Directory.Delete(folder);
+            }
+            catch (IOException ex)
+            {
+                // The print handler may still hold the file. Normal temp cleanup retries later.
+                Logger.Debug(ex, "Shell print copy is still in use.");
             }
         }
 

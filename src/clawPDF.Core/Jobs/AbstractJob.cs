@@ -320,7 +320,8 @@ namespace clawSoft.clawPDF.Core.Jobs
         {
             Logger.Trace("Starting job");
 
-            var calledJobCompleted = false;
+            Completed = false;
+            ErrorType = JobError.None;
 
             try
             {
@@ -335,8 +336,7 @@ namespace clawSoft.clawPDF.Core.Jobs
                 if (JobState == JobState.Failed)
                 {
                     Logger.Error("Executing Ghostscript failed");
-                    CallJobCompleted(false, JobError.Ghostscript);
-                    calledJobCompleted = true;
+                    ErrorType = JobError.Ghostscript;
                     return JobState;
                 }
 
@@ -344,8 +344,7 @@ namespace clawSoft.clawPDF.Core.Jobs
                 {
                     JobState = JobState.Failed;
                     Logger.Error("No output files were created for unknown reason");
-                    CallJobCompleted(false, JobError.Unknown);
-                    calledJobCompleted = true;
+                    ErrorType = JobError.Unknown;
                     return JobState;
                 }
 
@@ -368,13 +367,16 @@ namespace clawSoft.clawPDF.Core.Jobs
 
                 Logger.Trace("Job finished");
             }
+            catch
+            {
+                JobState = JobState.Failed;
+                ErrorType = JobError.Unknown;
+                throw;
+            }
             finally
             {
-                if (!calledJobCompleted)
-                {
-                    Logger.Trace("Calling job completed event");
-                    CallJobCompleted();
-                }
+                Completed = true;
+                OnJobCompleted?.Invoke(this, new JobCompletedEventArgs(this));
             }
 
             return JobState;
@@ -659,16 +661,6 @@ namespace clawSoft.clawPDF.Core.Jobs
                 Logger.Trace("Automatically cleaning up the job");
                 CleanUp();
             }
-        }
-
-        private void CallJobCompleted(bool success = true, JobError errorType = JobError.None)
-        {
-            Completed = true;
-            if (success)
-                JobState = JobState.Succeeded;
-            ErrorType = errorType;
-
-            if (OnJobCompleted != null) OnJobCompleted(this, new JobCompletedEventArgs(this));
         }
 
         protected abstract JobState RunJobWork();

@@ -61,4 +61,14 @@ folder = Path(sys.argv[1])
 reports = [inspect(folder / name) for name in ['word-native.pdf', 'clawpdf-converted.pdf']]
 assert reports[0]['outlines'] == reports[1]['outlines'], 'Converted bookmark structure must match'
 assert reports[0]['links'] == reports[1]['links'], 'Converted navigation targets must match'
+if "--checks" in sys.argv:
+    page = PdfReader(folder / "page2.pdf")
+    assert len(page.pages) == 1 and "Chapter One" in page.pages[0].extract_text()
+    ordered = PdfReader(folder / "ranges.pdf")
+    assert len(ordered.pages) == 3
+    for index, heading in enumerate(["Chapter Two", "Contents", "Chapter One"]):
+        assert heading in ordered.pages[index].extract_text(), f"Unexpected page order at {index}"
+    selection = PdfReader(folder / "selection.pdf")
+    assert len(selection.pages) == 1 and selection.pages[0].extract_text().strip() == "Contents"
+    print("PASS: single page, requested order and selection content")
 print('PASS: SVG vectors, chapter bookmarks, clickable TOC, REF/PAGEREF and external links')

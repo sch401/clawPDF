@@ -87,10 +87,11 @@ namespace clawSoft.clawPDF.Core.Jobs
             var titleFilename = "";
             var titleFolder = "";
 
-            if (FileUtil.Instance.IsValidRootedPath(sfi.DocumentTitle))
+            var input = string.IsNullOrEmpty(sfi.OriginalFile) ? sfi.DocumentTitle : sfi.OriginalFile;
+            if (FileUtil.Instance.IsValidRootedPath(input))
             {
-                titleFilename = _pathWrapSafe.GetFileNameWithoutExtension(sfi.DocumentTitle);
-                titleFolder = _pathWrapSafe.GetDirectoryName(sfi.DocumentTitle);
+                titleFilename = _pathWrapSafe.GetFileNameWithoutExtension(input);
+                titleFolder = _pathWrapSafe.GetDirectoryName(input);
             }
             else
             {

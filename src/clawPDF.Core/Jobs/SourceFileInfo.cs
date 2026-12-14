@@ -55,6 +55,11 @@ namespace clawSoft.clawPDF.Core.Jobs
         /// </summary>
         public string DocumentTitle { get; set; }
 
+        // Keep input paths separate from the title used for PDF metadata.
+        public string OriginalFile { get; set; }
+        public string OutputDirectory { get; set; }
+        public string ProfileGuid { get; set; }
+
         public JobType Type { get; set; }
 
         /// <summary>
@@ -82,6 +87,9 @@ namespace clawSoft.clawPDF.Core.Jobs
             var sfi = new SourceFileInfo();
 
             sfi.DocumentTitle = data.GetValue(section + "DocumentTitle");
+            sfi.OriginalFile = data.GetValue(section + "OriginalFile");
+            sfi.OutputDirectory = data.GetValue(section + "OutputDirectory");
+            sfi.ProfileGuid = data.GetValue(section + "ProfileGuid");
             sfi.WinStation = data.GetValue(section + "WinStation");
             sfi.Author = data.GetValue(section + "Username");
             sfi.ClientComputer = data.GetValue(section + "ClientComputer");
@@ -150,6 +158,9 @@ namespace clawSoft.clawPDF.Core.Jobs
         public void WriteSourceFileInfo(Data data, string section)
         {
             data.SetValue(section + "DocumentTitle", DocumentTitle);
+            if (!string.IsNullOrEmpty(OriginalFile)) data.SetValue(section + "OriginalFile", OriginalFile);
+            if (!string.IsNullOrEmpty(OutputDirectory)) data.SetValue(section + "OutputDirectory", OutputDirectory);
+            if (!string.IsNullOrEmpty(ProfileGuid)) data.SetValue(section + "ProfileGuid", ProfileGuid);
             data.SetValue(section + "WinStation", WinStation);
             data.SetValue(section + "Username", Author);
             data.SetValue(section + "ClientComputer", ClientComputer);

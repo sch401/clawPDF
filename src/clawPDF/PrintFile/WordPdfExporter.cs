@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using NLog;
+using clawSoft.clawPDF.PDFProcessing;
 
 namespace clawSoft.clawPDF.PrintFile
 {
@@ -35,7 +36,15 @@ namespace clawSoft.clawPDF.PrintFile
             ExportCore(filename, outputFilename);
         }
 
-        private static void ExportCore(string filename, string outputFilename)
+        internal static void ExportPages(string filename, string outputFilename, string pages)
+        {
+            if (!File.Exists(filename) || !string.Equals(Path.GetExtension(filename), ".xml", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("A Word Flat OPC snapshot is required.", nameof(filename));
+            if (string.IsNullOrWhiteSpace(pages)) throw new ArgumentException("Empty page range.", nameof(pages));
+            ExportCore(filename, outputFilename, pages);
+        }
+
+        private static void ExportCore(string filename, string outputFilename, string pages = null)
         {
 
             var wordType = Type.GetTypeFromProgID("Word.Application");
@@ -58,12 +67,41 @@ namespace clawSoft.clawPDF.PrintFile
                     WritePasswordDocument: "", WritePasswordTemplate: "", Visible: false,
                     OpenAndRepair: false, NoEncodingDialog: true);
 
-                EnableNavigation(document);
-
-                // ponytail: synchronous Office export; use an isolated worker if unattended jobs need timeouts.
-                document.ExportAsFixedFormat(OutputFileName: Path.GetFullPath(outputFilename), ExportFormat: 17,
-                    OpenAfterExport: false, OptimizeFor: 0, CreateBookmarks: 1, DocStructureTags: true,
-                    UseISO19005_1: false); // PDF, print quality, heading bookmarks
+                if (pages == null)
+                {
+                    EnableNavigation(document);
+                    document.ExportAsFixedFormat(OutputFileName: Path.GetFullPath(outputFilename), ExportFormat: 17,
+                        OpenAfterExport: false, OptimizeFor: 0, CreateBookmarks: 1, DocStructureTags: true,
+                        UseISO19005_1: false);
+                }
+                else
+                {
+                    // Refreshing a TOC can move text between pages. Keep the snapshot's field results.
+                    document.Repaginate();
+                    var intervals = ParsePages(pages, (int)document.ComputeStatistics(2)); // wdStatisticPages
+                    var parts = new string[intervals.Length];
+                    try
+                    {
+                        for (int i = 0; i < intervals.Length; i++)
+                        {
+                            var interval = intervals[i];
+                            var file = intervals.Length == 1 ? outputFilename : outputFilename + "." + i + ".pdf";
+                            parts[i] = file;
+                            document.ExportAsFixedFormat(OutputFileName: Path.GetFullPath(file), ExportFormat: 17,
+                                OpenAfterExport: false, OptimizeFor: 0, Range: 3, From: interval.Item1, To: interval.Item2,
+                                CreateBookmarks: 1, DocStructureTags: true, UseISO19005_1: false);
+                            if (PDFProcessor.GetNumberOfPages(file) != interval.Item2 - interval.Item1 + 1)
+                                throw new IOException("Word returned a different page count than requested.");
+                        }
+                        if (parts.Length > 1) PDFProcessor.JoinPageRanges(parts, outputFilename);
+                    }
+                    finally
+                    {
+                        if (parts.Length > 1)
+                            foreach (var part in parts)
+                                if (part != null) File.Delete(part);
+                    }
+                }
                 if (!File.Exists(outputFilename) || new FileInfo(outputFilename).Length == 0)
                     throw new IOException("Word did not produce a PDF.");
             }
@@ -91,6 +129,20 @@ namespace clawSoft.clawPDF.PrintFile
                 }
                 Release((object)word);
             }
+        }
+
+        private static Tuple<int, int>[] ParsePages(string pages, int count)
+        {
+            return Array.ConvertAll(pages.Split(','), item =>
+            {
+                var bounds = item.Split('-');
+                int first, last;
+                if (bounds.Length > 2 || !int.TryParse(bounds[0], out first) ||
+                    !int.TryParse(bounds[bounds.Length - 1], out last) ||
+                    first < 1 || last < first || last > count)
+                    throw new ArgumentException("Page range outside the document: " + item, nameof(pages));
+                return Tuple.Create(first, last);
+            });
         }
 
         private static void EnableNavigation(dynamic document)

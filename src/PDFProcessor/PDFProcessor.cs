@@ -37,41 +37,24 @@ namespace clawSoft.clawPDF.PDFProcessing
         /// <returns>Number of pages in pdf file</returns>
         public static int GetNumberOfPages(string pdfFile)
         {
-            var pdfReader = new PdfDocument(new PdfReader(pdfFile));
-            var numberOfPages = pdfReader.GetNumberOfPages();
-            pdfReader.Close();
-            return numberOfPages;
+            using (var document = new PdfDocument(new PdfReader(pdfFile)))
+                return document.GetNumberOfPages();
         }
 
-        /// <summary>
-        ///     Moves original file to preprocess file, which is the original file with an appended "_PrePdfProcessor.pdf".
-        /// </summary>
-        /// <param name="pdfFile">Full path to PDF file</param>
-        /// <returns>Path to preprocess file</returns>
-        public static string MoveFileToPreProcessFile(string pdfFile)
+        public static void JoinPageRanges(string[] files, string destination)
         {
-            string preProcessFile;
-            try
+            using (var result = new PdfDocument(new PdfWriter(destination)))
             {
-                //create copy of original file
-                preProcessFile = Path.ChangeExtension(pdfFile, "_PrePdfProcessor.pdf").Replace("._", "_");
-
-                File.Move(pdfFile, preProcessFile);
+                result.InitializeOutlines();
+                foreach (var file in files)
+                    using (var source = new PdfDocument(new PdfReader(file)))
+                        source.CopyPagesTo(1, source.GetNumberOfPages(), result);
             }
-            catch (Exception ex)
-            {
-                Logger.Error(ex.GetType() + " while creating pdf preprocess file:" + Environment.NewLine + ex.Message);
-                throw new ProcessingException(
-                    ex.GetType() + " while creating pdf preprocess file:" + Environment.NewLine + ex.Message, 26101);
-            }
-
-            return preProcessFile;
         }
 
         /// <summary>
         ///     Check if processing is required.
         ///     Therefore the output format must be pdf and security or background page or signing must be enabled.
-        ///     Furthermore PDF/A requires processing the metadata.
         /// </summary>
         /// <param name="profile">Profile with PDF settings</param>
         /// <returns>True if processing is required</returns>
@@ -92,7 +75,6 @@ namespace clawSoft.clawPDF.PDFProcessing
                 case OutputFormat.PdfX:
                     return profile.PdfSettings.Security.Enabled
                            || profile.BackgroundPage.Enabled
-                           || profile.OutputFormat == OutputFormat.PdfA2B
                            || profile.PdfSettings.Signature.Enabled;
             }
 
@@ -100,7 +82,7 @@ namespace clawSoft.clawPDF.PDFProcessing
         }
 
         /// <summary>
-        ///     Process PDF with updating metadata (for PDF/A), Encryption, adding background and signing according to profile.
+        ///     Apply background, encryption and signature to the PDF produced by Ghostscript.
         /// </summary>
         /// <param name="pdfFile"></param>
         /// <param name="profile"></param>
@@ -134,115 +116,54 @@ namespace clawSoft.clawPDF.PDFProcessing
             }
         }
 
-        private static void AddEncryption(string preProcessFile, string pdfFile, ConversionProfile profile, JobPasswords jobPasswords)
+        private static void DoProcessPDF(string pdfFile, ConversionProfile profile, JobPasswords jobPasswords)
         {
-            if (!profile.PdfSettings.Security.Enabled)
-                return;
+            // Keep the Ghostscript output until the last requested operation has succeeded.
+            var staging = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(pdfFile)), Guid.NewGuid().ToString("N"));
+            var prepared = staging + ".pdf";
+            var signed = staging + ".signed.pdf";
+            var input = pdfFile;
+            try
+            {
+                if (profile.BackgroundPage.Enabled || profile.PdfSettings.Security.Enabled)
+                {
+                    PreparePdf(input, prepared, profile, jobPasswords);
+                    input = prepared;
+                }
 
-            var docContext = OpenPdfDocument(preProcessFile, pdfFile, profile, jobPasswords);
+                if (profile.PdfSettings.Signature.Enabled)
+                {
+                    SignPdf(input, signed, profile, jobPasswords);
+                    input = signed;
+                }
 
-            WritePdfDocument(docContext);
+                File.Replace(input, pdfFile, null);
+            }
+            finally
+            {
+                File.Delete(prepared);
+                File.Delete(signed);
+            }
         }
 
         public static void AddBackground(string preProcessFile, string pdfFile, ConversionProfile profile, JobPasswords jobPasswords)
         {
-            if (!profile.BackgroundPage.Enabled)
-                return;
-
-            var docContext = OpenPdfDocument(preProcessFile, pdfFile, profile, jobPasswords);
-
-            BackgroundAdder.AddBackground(docContext.Document, profile);
-            WritePdfDocument(docContext);
+            if (profile.BackgroundPage.Enabled)
+                PreparePdf(preProcessFile, pdfFile, profile, jobPasswords);
         }
 
-        private static void ApplyEncryptionToWriterProperties(WriterProperties writerProperties, ConversionProfile profile, JobPasswords jobPasswords)
+        private static void PreparePdf(string input, string output, ConversionProfile profile, JobPasswords passwords)
         {
-            if (!profile.PdfSettings.Security.Enabled)
-                return;
-
-            Encrypter.SetEncryption(writerProperties, profile, jobPasswords);
-        }
-
-        private static void DoProcessPDF(string pdfFile, ConversionProfile profile, JobPasswords jobPasswords)
-        {
-            string preProcessFile = null;
-            try
+            var properties = new WriterProperties();
+            Encrypter.SetEncryption(properties, profile, passwords);
+            using (var reader = new PdfReader(input))
+            using (var writer = new PdfWriter(output, properties))
+            using (var document = new PdfDocument(reader, writer))
             {
-                preProcessFile = MoveFileToPreProcessFile(pdfFile);
-                AddEncryption(preProcessFile, pdfFile, profile, jobPasswords);
-                AddBackground(preProcessFile, pdfFile, profile, jobPasswords);
-                SignEncryptConvertAndWriteFile(preProcessFile, pdfFile, profile, jobPasswords);
-            }
-            finally
-            {
-                //delete copy of original file
-                if (!string.IsNullOrEmpty(preProcessFile))
-                    if (File.Exists(preProcessFile))
-                        File.Delete(preProcessFile);
-            }
-        }
-
-        private static void DoSignEncryptAndConvertAndWritePdf(string preProcessFile, string pdfFile, ConversionProfile profile, JobPasswords jobPasswords)
-        {
-            var docContext = OpenPdfDocument(preProcessFile, pdfFile, profile, jobPasswords);
-            SetStartPage(docContext.Document, profile);
-            WritePdfDocument(docContext);
-            SignPdf(docContext, profile, jobPasswords);
-        }
-
-        private static PdfReader GetReader(ConversionProfile profile, string sourceFile)
-        {
-            ReaderProperties readerProperties = new ReaderProperties();
-
-            if (profile.PdfSettings.Security.Enabled)
-            {
-                readerProperties.SetPassword(Encoding.Default.GetBytes(profile.PdfSettings.Security.OwnerPassword));
-            }
-            return new PdfReader(sourceFile, readerProperties);
-        }
-
-        private static DocumentContext OpenPdfDocument(string preProcessFile, string pdfFile, ConversionProfile profile, JobPasswords jobPasswords)
-        {
-            DocumentContext documentContext;
-
-            documentContext.OriginalFileName = preProcessFile;
-            documentContext.TempFileName = pdfFile;
-
-            var writerProperties = new WriterProperties();
-
-            if (profile.PdfSettings.Security.Enabled)
-            {
-                try
-                {
-                    ApplyEncryptionToWriterProperties(writerProperties, profile, jobPasswords);
-                    byte[] passwordBytes = Encoding.UTF8.GetBytes(jobPasswords.PdfOwnerPassword);
-                    PdfReader pdfReader = new PdfReader(documentContext.OriginalFileName, new ReaderProperties().SetPassword(passwordBytes));
-                    PdfWriter pdfWriter = new PdfWriter(documentContext.TempFileName, writerProperties);
-                    documentContext.Document = new PdfDocument(pdfReader, pdfWriter);
-
-                    return documentContext;
-                }
-                catch (Exception e)
-                {
-                    Logger.Trace(e.Message);
-                    throw;
-                }
-            }
-            else
-            {
-                try
-                {
-                    PdfReader pdfReader = new PdfReader(documentContext.OriginalFileName);
-                    PdfWriter pdfWriter = new PdfWriter(documentContext.TempFileName, writerProperties);
-                    documentContext.Document = new PdfDocument(pdfReader, pdfWriter);
-
-                    return documentContext;
-                }
-                catch (Exception e)
-                {
-                    Logger.Trace(e.Message);
-                    throw;
-                }
+                if (profile.BackgroundPage.Enabled)
+                    BackgroundAdder.AddBackground(document, profile);
+                if (profile.PdfSettings.Signature.Enabled)
+                    SetStartPage(document, profile);
             }
         }
 
@@ -256,100 +177,30 @@ namespace clawSoft.clawPDF.PDFProcessing
             pdfDocument.GetCatalog().SetOpenAction(PdfExplicitDestination.CreateXYZ(navigationPage, 0, 0, 1));
         }
 
-        private static void SignEncryptConvertAndWriteFile(string preProcessFile, string pdfFile, ConversionProfile profile, JobPasswords jobPasswords)
+        private static void SignPdf(string input, string output, ConversionProfile profile, JobPasswords passwords)
         {
-            if (!profile.PdfSettings.Signature.Enabled)
-                return;
-
-            Logger.Debug("Start processing of " + pdfFile);
-
-            if (!File.Exists(pdfFile))
-            {
-                throw new ProcessingException("_file in PdfProcessor does not exist: " + pdfFile, 1);
-            }
-
-            const int retryCount = 5;
-            var retryInterval = TimeSpan.FromMilliseconds(300);
+            var properties = new ReaderProperties();
+            if (profile.PdfSettings.Security.Enabled)
+                properties.SetPassword(Encoding.Default.GetBytes(passwords.PdfOwnerPassword));
 
             try
             {
-                // Retry signing when a ProcessingException with the ErrorCode Signature_NoTimeServerConnection was thrown
-                Retry.Do(
-                         () => DoSignEncryptAndConvertAndWritePdf(preProcessFile, pdfFile, profile, jobPasswords),
-                         retryInterval: retryInterval,
-                         retryCount: retryCount,
-                         retryCondition: ex => (ex as ProcessingException)?.ErrorCode == 1);
+                Retry.Do(() =>
+                {
+                    using (var reader = new PdfReader(input, properties))
+                    using (var stream = File.Create(output))
+                    {
+                        var signer = new PdfSigner(reader, stream, new StampingProperties().PreserveEncryption().UseAppendMode());
+                        using (signer.GetDocument())
+                            new Signer().SignPdfFile(signer, profile, passwords);
+                    }
+                }, retryInterval: TimeSpan.FromMilliseconds(300), retryCount: 5,
+                    retryCondition: ex => (ex as ProcessingException)?.ErrorCode == 1);
             }
             catch (AggregateException ex)
             {
                 throw ex.InnerExceptions.First();
             }
-            catch (ProcessingException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                Logger.Error(ex, ex.GetType() + " while processing file:" + pdfFile);
-                throw new ProcessingException(
-                    ex.GetType() + " while processing file:" + pdfFile + Environment.NewLine + ex.Message, 1);
-            }
-        }
-
-        private static void SignPdf(DocumentContext docContext, ConversionProfile profile, JobPasswords jobPasswords)
-        {
-            if (!profile.PdfSettings.Signature.Enabled)
-                return;
-
-            ReaderProperties readerProperties = new ReaderProperties();
-
-            if (profile.PdfSettings.Security.Enabled)
-                readerProperties.SetPassword(Encoding.Default.GetBytes(profile.PdfSettings.Security.OwnerPassword));
-
-            using (PdfReader pdfReader = GetReader(profile, docContext.OriginalFileName))
-            using (PdfWriter pdfWriter = new PdfWriter(docContext.TempFileName))
-            {
-                var signer = new PdfSigner(pdfReader, pdfWriter, new StampingProperties().PreserveEncryption().UseAppendMode());
-                using (signer.GetDocument())
-                {
-                    try
-                    {
-                        new Signer().SignPdfFile(signer, profile, jobPasswords);
-                    }
-                    catch (ProcessingException)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Warn($"Could not close iText pdf stamper.\r\n{ex}");
-                    }
-                }
-            }
-        }
-
-        private static void WritePdfDocument(DocumentContext context)
-        {
-            try
-            {
-                context.Document.Close();
-            }
-            catch (Exception ex)
-            {
-                Logger.Error(ex, "Exception while closing pdfDocument ");
-                throw;
-            }
-            finally
-            {
-                File.Copy(context.TempFileName, context.OriginalFileName, true);
-            }
-        }
-
-        public struct DocumentContext
-        {
-            public PdfDocument Document;
-            public string OriginalFileName;
-            public string TempFileName;
         }
     }
 }

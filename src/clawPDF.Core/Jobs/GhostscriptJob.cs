@@ -243,6 +243,7 @@ namespace clawSoft.clawPDF.Core.Jobs
                     SvgOutputFiles();
                 }
                 MoveOutputFiles();
+                if (JobState == JobState.Cancelled) return JobState;
 
                 Logger.Trace("Finished Ghostscript Job");
                 JobState = JobState.Succeeded;

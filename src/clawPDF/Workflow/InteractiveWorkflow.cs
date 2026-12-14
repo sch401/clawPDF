@@ -160,11 +160,11 @@ namespace clawSoft.clawPDF.Workflow
                 saveFileDialog.FilterIndex = (int)Job.Profile.OutputFormat + 1;
                 saveFileDialog.OverwritePrompt = true;
 
-                if (Job.Profile.SaveDialog.SetDirectory)
+                var requested = JobInfo.SourceFiles[0].OutputDirectory;
+                if (!string.IsNullOrWhiteSpace(requested) || Job.Profile.SaveDialog.SetDirectory)
                 {
-                    var saveDirectory =
-                        FileUtil.Instance.MakeValidFolderName(
-                            Job.TokenReplacer.ReplaceTokens(Job.Profile.SaveDialog.Folder));
+                    var target = string.IsNullOrWhiteSpace(requested) ? Job.Profile.SaveDialog.Folder : requested;
+                    var saveDirectory = FileUtil.Instance.MakeValidFolderName(Job.TokenReplacer.ReplaceTokens(target));
                     DirectoryHelper = new DirectoryHelper(saveDirectory);
                     saveFileDialog.InitialDirectory = saveDirectory;
                     try

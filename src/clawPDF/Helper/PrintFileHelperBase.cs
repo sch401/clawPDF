@@ -17,6 +17,9 @@ namespace clawSoft.clawPDF.Helper
         private readonly PrintCommandGroup _printCommands = new PrintCommandGroup();
         private readonly PrinterHelper _printerHelper = new PrinterHelper();
 
+        public string OutputDirectory { get; set; }
+        public string ProfileGuid { get; set; }
+
         protected PrintFileHelperBase()
         {
             _clawPdfPrinter =
@@ -55,7 +58,11 @@ namespace clawSoft.clawPDF.Helper
         {
             var printerName = _printerHelper.GetApplicableclawPDFPrinter(_clawPdfPrinter);
 
-            foreach (var f in files) _printCommands.Add(new PrintCommand(f, printerName));
+            foreach (var f in files)
+                _printCommands.Add(new PrintCommand(f, printerName)
+                {
+                    OutputDirectory = OutputDirectory, ProfileGuid = ProfileGuid
+                });
 
             var directories = _printCommands.FindAll(p => Directory.Exists(p.Filename));
 

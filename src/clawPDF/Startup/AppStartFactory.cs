@@ -7,7 +7,6 @@ using clawSoft.clawPDF.Core.Jobs;
 using clawSoft.clawPDF.Core.Settings;
 using clawSoft.clawPDF.Helper;
 using clawSoft.clawPDF.Utilities;
-using clawSoft.clawPDF.Utilities.Registry;
 using NLog;
 using pdfforge.DataStorage.Storage;
 using SystemInterface.IO;
@@ -48,8 +47,17 @@ namespace clawSoft.clawPDF.Startup
             var commandLineParser = new CommandLineParser(commandLineArgs);
 
             if (commandLineParser.HasArgument("WordSnapshot"))
+            {
+                var title = commandLineParser.HasArgument("DocumentTitle")
+                    ? commandLineParser.GetArgument("DocumentTitle") : null;
                 return new PrintFileStart(commandLineParser.GetArgument("WordSnapshot"), FindPrinterName(commandLineParser),
-                    commandLineParser.GetArgument("DocumentTitle") ?? "Word document");
+                    string.IsNullOrWhiteSpace(title) ? "Word document" : title)
+                {
+                    WordPages = commandLineParser.HasArgument("WordPages") ? commandLineParser.GetArgument("WordPages") ?? "" : null,
+                    ProfileGuid = FindProfileParameter(commandLineParser),
+                    OutputDirectory = FindOutputPathParameter(commandLineParser)
+                };
+            }
 
             if (commandLineParser.HasArgument("Config"))
             {
@@ -65,39 +73,11 @@ namespace clawSoft.clawPDF.Startup
 
             if (commandLineParser.HasArgument("PrintFile"))
             {
-                var settings = SettingsHelper.Settings;
-                var primaryPrinter = settings.ApplicationSettings.PrimaryPrinter;
-                var printerDefaultProfileGuid = "";
-                var lastProfile = settings.ApplicationSettings.LastUsedProfileGuid;
-
-                var printFile = FindPrintFile(commandLineParser);
-                var printerName = FindPrinterName(commandLineParser);
-                var profileName = FindProfileParameter(commandLineParser);
-                var outputPath = FindOutputPathParameter(commandLineParser);
-
-                foreach (var printer in settings.ApplicationSettings.PrinterMappings)
+                return new PrintFileStart(FindPrintFile(commandLineParser), FindPrinterName(commandLineParser))
                 {
-                    if (printer.PrinterName == primaryPrinter)
-                    {
-                        printerDefaultProfileGuid = printer.ProfileGuid;
-                        printer.ProfileGuid = "";
-                    }
-                }
-
-                settings.ApplicationSettings.LastUsedProfileGuid = profileName;
-
-                RegistryUtility.WriteRegistryValue(@"Software\clawSoft\clawPDF\Batch", "DefaultProfileGuid", lastProfile ?? "");
-                RegistryUtility.WriteRegistryValue(@"Software\clawSoft\clawPDF\Batch", "PrinterDefaultProfileGuid", printerDefaultProfileGuid ?? "");
-
-                if(!string.IsNullOrEmpty(outputPath))
-                {
-                    RegistryUtility.WriteRegistryValue(@"Software\clawSoft\clawPDF\Batch", "OutputPath", outputPath ?? "");
-                }
-
-                SettingsHelper.ApplySettings(settings);
-                SettingsHelper.SaveSettings();
-
-                return new PrintFileStart(printFile, printerName);
+                    ProfileGuid = FindProfileParameter(commandLineParser),
+                    OutputDirectory = FindOutputPathParameter(commandLineParser)
+                };
             }
 
             if (ShouldCallInitialize(commandLineParser)) return new InitializeSettingsStart();

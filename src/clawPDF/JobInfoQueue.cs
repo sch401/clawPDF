@@ -9,6 +9,7 @@ using clawSoft.clawPDF.Core.Jobs;
 using clawSoft.clawPDF.Core.Printer;
 using clawSoft.clawPDF.Helper;
 using clawSoft.clawPDF.Properties;
+using clawSoft.clawPDF.PrintFile;
 using clawSoft.clawPDF.Shared.Helper;
 using clawSoft.clawPDF.Threading;
 using clawSoft.clawPDF.Utilities;
@@ -24,8 +25,6 @@ namespace clawSoft.clawPDF
     internal class JobInfoQueue : IJobInfoQueue, ITempFolderProvider
     {
         private const string PrinterPortName = "CLAWMON:";
-
-        private static JobInfoQueue _instance;
 
         private readonly HashSet<string> _jobFileSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -49,14 +48,7 @@ namespace clawSoft.clawPDF
         /// <summary>
         ///     The singleton JobInfoQueue instance
         /// </summary>
-        public static JobInfoQueue Instance
-        {
-            get
-            {
-                if (_instance == null) _instance = new JobInfoQueue();
-                return _instance;
-            }
-        }
+        public static JobInfoQueue Instance { get; } = new JobInfoQueue();
 
         public IList<IJobInfo> JobInfos { get; }
 
@@ -65,7 +57,10 @@ namespace clawSoft.clawPDF
         /// <summary>
         ///     Get the number ob items in the JobInfo Queue
         /// </summary>
-        public int Count => JobInfos.Count;
+        public int Count
+        {
+            get { lock (_jobFileSet) return JobInfos.Count; }
+        }
 
         /// <summary>
         ///     Get the next pending job. If this is null, the queue is empty
@@ -74,10 +69,8 @@ namespace clawSoft.clawPDF
         {
             get
             {
-                if (IsEmpty)
-                    return null;
-
-                return JobInfos[0];
+                lock (_jobFileSet)
+                    return JobInfos.Count == 0 ? null : JobInfos[0];
             }
         }
 
@@ -85,7 +78,7 @@ namespace clawSoft.clawPDF
         ///     Determines if the Queue is emtpy
         /// </summary>
         /// <returns>true, if the Queue is empty</returns>
-        public bool IsEmpty => JobInfos.Count == 0;
+        public bool IsEmpty => Count == 0;
 
         /// <summary>
         ///     The folder in which the print jobs will be stored by the CLAWMON:
@@ -104,8 +97,9 @@ namespace clawSoft.clawPDF
         public void Add(string jobInfo)
         {
             var ji = new JobInfo(jobInfo, SettingsHelper.Settings.ApplicationSettings.TitleReplacement);
-            if (ji.SourceFiles.Count > 0)
-                Add(ji);
+            if (ji.SourceFiles.Count == 0) return;
+            PrintCommand.ApplyShellOptions(ji, TempFolder);
+            Add(ji);
         }
 
         /// <summary>
@@ -123,12 +117,11 @@ namespace clawSoft.clawPDF
             _logger.Debug("JobCounter: " + jobInfo.SourceFiles[0].JobCounter);
             _logger.Debug("JobId: " + jobInfo.SourceFiles[0].JobId);
 
-            if (_jobFileSet.Contains(jobFile))
-                return;
-
-            _logger.Debug("Added JobInfo: " + jobFile);
-            JobInfos.Add(jobInfo);
-            _jobFileSet.Add(jobFile);
+            lock (_jobFileSet)
+            {
+                if (!_jobFileSet.Add(jobFile)) return;
+                JobInfos.Add(jobInfo);
+            }
 
             if (OnNewJobInfo != null) OnNewJobInfo(null, new NewJobInfoEventArgs(jobInfo));
         }
@@ -151,12 +144,14 @@ namespace clawSoft.clawPDF
         /// <returns>true, if successful</returns>
         public bool Remove(IJobInfo jobInfo, bool deleteFiles)
         {
-            _jobFileSet.Remove(jobInfo.InfFile);
-
-            if (deleteFiles)
-                jobInfo.Delete(true);
-
-            return JobInfos.Remove(jobInfo);
+            bool removed;
+            lock (_jobFileSet)
+            {
+                _jobFileSet.Remove(jobInfo.InfFile);
+                removed = JobInfos.Remove(jobInfo);
+            }
+            if (deleteFiles) jobInfo.Delete(true);
+            return removed;
         }
 
         /// <summary>
@@ -253,15 +248,6 @@ namespace clawSoft.clawPDF
                 }
         }
 
-        /// <summary>
-        ///     Initialize the Instance of the JobInfoQueue. This can be called to ensure that the instance exists.
-        /// </summary>
-        public static void Init()
-        {
-            if (_instance == null)
-                _instance = new JobInfoQueue();
-        }
-
         private void pipeServer_OnNewMessage(object sender, MessageEventArgs e)
         {
             _logger.Debug("New Message received: " + e.Message);
@@ -274,8 +260,7 @@ namespace clawSoft.clawPDF
                     if (File.Exists(file))
                     {
                         _logger.Trace("The given file exists");
-                        var jobInfo = new JobInfo(file, SettingsHelper.Settings.ApplicationSettings.TitleReplacement);
-                        Add(jobInfo);
+                        Add(file);
                     }
                 }
                 catch (Exception ex)

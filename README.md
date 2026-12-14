@@ -8,20 +8,27 @@ ClawPDF is open-source and compatible with all major Windows client and server o
 
 # Download
 
-## This fork: native Word PDF export and print integration (0.9.7)
+## This fork: native Word PDF export and print integration (0.9.8)
 
-The application and installed product are named **clawPDF**. Version 0.9.7 shares
-one COM registration routine across 32-bit and 64-bit registry views, reports
-registration failures, and checks the selected printer before reading driver
-details. Print job titles use the document name instead of its full disk path.
+Version 0.9.8 fixes PDF/A conversion, signing, COM status reporting and concurrent
+submissions. Each print job carries its own profile and output directory.
+Document titles omit local paths. The original input path remains available to
+the input filename and folder tokens for saved files.
 
-Close Word before installing the MSI, reopen it, and use **File > Print >
-clawPDF** with the normal **PDF** profile. The installed Word COM add-in cancels
-the PostScript print job and submits a detached Flat OPC snapshot, including
-unsaved edits, to the native Word PDF exporter and clawPDF queue. It intercepts
-only printers using the clawPDF Virtual Printer driver. This route currently
-exports the whole document at one page per sheet; page selection, copies and
-multiple pages per sheet are not applied. Other printers retain normal printing.
+Close Word before installing the MSI. Reopen Word and select **File > Print >
+clawPDF**. The add-in checks the exact queue name and driver. Confirm a range
+in the clawPDF window before exporting a vector PDF. Choose the current page,
+a selection, specific pages such as `3,1-2`, or the entire document. Word's
+print event does not always expose its current range. Check the displayed
+range before confirming. The vector option creates one copy at one page per
+sheet. Choose **按 Word 设置打印** to keep Word's original print settings,
+including copies and multiple pages per sheet. This uses the printer driver
+and may rasterize graphics.
+
+Word exports a detached snapshot that includes unsaved changes. Selection
+printing sends only the selected content. Page ranges retain the snapshot's
+field values so that updating a table of contents does not shift pages.
+Use the normal **PDF** profile for vector output.
 
 The separate **Word to PDF (preserve SVG)** button still accepts saved Word files.
 New users default to Simplified Chinese. On the first 0.9.6 startup, an empty or
@@ -50,6 +57,13 @@ submitting the document file.
 clawPDF.exe /PrintFile="C:\Documents\figure.docx"
 ```
 
+For batch printing, the profile GUID and output directory travel in the job
+record. An interactive profile opens its save dialog at the requested directory.
+Automatic profiles save there directly. Word, PDF and PostScript files enter the
+queue directly. For other formats, an external print application must retain the
+unique temporary filename in its job title to pass these options to the driver.
+COM clients can check `IsFinished` and `IsSuccessful` separately.
+
 Run `powershell -File .\build.ps1` with Visual Studio's .NET desktop development
 tools installed. This builds the unsigned application, bridge, setup helper and Word add-in;
 compiler reference assemblies are downloaded locally when the .NET Framework 4.6.2
@@ -63,7 +77,7 @@ It uses the existing installed printer and settings. The ZIP does not install or
 replace the printer driver, register a new COM server, or change Windows file
 associations. Its assemblies are unsigned.
 
-The 0.9.7 MSI includes the upstream printer driver, shortcuts, Word add-in, COM registration
+The 0.9.8 MSI includes the upstream printer driver, shortcuts, Word add-in, COM registration
 and uninstall actions. It uses the same upgrade family and a new product code.
 Old products are removed within the installation transaction before new files are
 installed, so libraries rebuilt without the upstream signing key are replaced too.
@@ -82,7 +96,7 @@ To build the MSI after the Release build, use Visual Studio's .NET Framework SDK
 `src\_Build\Release\clawPDF.tlb`, then run:
 
 ```powershell
-python build_installer.py --output clawPDF-0.9.7-setup.msi
+python build_installer.py --output clawPDF-0.9.8-setup.msi
 ```
 
 If Word has loaded a DLL from the default build directory, compile into a separate

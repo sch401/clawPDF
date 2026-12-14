@@ -17,11 +17,25 @@ python tests/create_word_fixture.py ../regression
 $buildFolder = Join-Path (Get-Location) 'src/_Build/Release'
 $references = @('clawPDF.Core.dll', 'clawPDF.Settings.dll', 'clawPDF.Shared.dll',
     'clawPDF.Utilities.dll', 'clawPDF.PDFProcessing.dll', 'SystemInterface.dll',
-    'SystemWrapper.dll') | ForEach-Object { '/reference:' + (Join-Path $buildFolder $_) }
+    'SystemWrapper.dll', 'DataStorage.dll', 'itext.kernel.dll', 'itext.io.dll',
+    'itext.sign.dll', 'itext.commons.dll', 'BouncyCastle.Crypto.dll') | ForEach-Object { '/reference:' + (Join-Path $buildFolder $_) }
 & $compiler /nologo /target:exe "/out:$buildFolder/WordPdfRegression.exe" /reference:Microsoft.CSharp.dll @references tests/WordPdfRegression.cs
 Copy-Item "$buildFolder/clawPDF.exe.config" "$buildFolder/WordPdfRegression.exe.config"
 & "$buildFolder/WordPdfRegression.exe" (Join-Path (Get-Location) '../regression')
 python tests/check_word_pdf.py ../regression
+```
+
+For the 0.9.8 checks, use the generated fixture in an isolated folder. The
+extended test covers failed COM jobs, 12 concurrent jobs, duplicate queue
+notifications, shell print matching, PDF/A output, selection and page order.
+To include the signature test, place a disposable test certificate named
+`test.pfx` in the fixture folder and use `temporary` as its test password.
+Timestamp requests are disabled in this test.
+
+```powershell
+& "$buildFolder/WordPdfRegression.exe" ../regression ../regression/SVG-navigation.DOCX --snapshot --checks
+python tests/check_word_pdf.py ../regression --checks
+verapdf --flavour 2b ../regression/archive.pdf
 ```
 
 The generated document contains an SVG, three headings, a TOC, REF and PAGEREF
@@ -67,7 +81,7 @@ that process has ended. This cleanup helper is outside the product and MSI.
 After building the MSI, run the offline installer check from the repository root:
 
 ```powershell
-python tests/check_installer.py . path/to/clawPDF-0.9.7-setup.msi
+python tests/check_installer.py . path/to/clawPDF-0.9.8-setup.msi
 ```
 
 For an alternate Release directory, append its path as the third argument to

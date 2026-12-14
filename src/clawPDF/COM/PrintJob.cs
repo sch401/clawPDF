@@ -66,6 +66,7 @@ namespace clawSoft.clawPDF.COM
         private readonly List<string> _unaccessibleItems = new List<string>
             {"autosave", "properties", "skipprintdialog", "savedialog"};
 
+        private volatile bool _isFinished;
         private Metadata _metadata;
         private ConversionWorkflow _workflow;
 
@@ -90,7 +91,7 @@ namespace clawSoft.clawPDF.COM
         /// <summary>
         ///     Informs about process state
         /// </summary>
-        public bool IsFinished { get; private set; }
+        public bool IsFinished => _isFinished;
 
         /// <summary>
         ///     Returns true, if the job finished successfully
@@ -101,7 +102,8 @@ namespace clawSoft.clawPDF.COM
         ///     Returns a string which describes the current conversion step. This is "Pending" if it has not been started and
         ///     "Finished", when it is completed successfully. Other values occur in between.
         /// </summary>
-        public string ConversionState => _workflow == null ? "Pending" : _workflow.WorkflowStep.ToString();
+        public string ConversionState => IsFinished && !IsSuccessful && _workflow?.WorkflowStep != WorkflowStep.AbortedByUser
+            ? "Failed" : _workflow?.WorkflowStep.ToString() ?? "Pending";
 
         /// <summary>
         ///     Sets the profile by guid to use for COM conversion
@@ -171,6 +173,7 @@ namespace clawSoft.clawPDF.COM
             Logger.Trace("COM: Removing jobinfo from the queue.");
             _comJobInfoQueue.Remove(JobInfo);
 
+            if (!IsSuccessful) throw new COMException("PDF conversion failed.");
             try
             {
                 return SendToFileStream(filePath);
@@ -207,6 +210,7 @@ namespace clawSoft.clawPDF.COM
             Logger.Trace("COM: Removing jobinfo from the queue.");
             _comJobInfoQueue.Remove(JobInfo);
 
+            if (!IsSuccessful) return false;
             try
             {
                 return SendToFileStream(COMStream, filePath);
@@ -339,6 +343,9 @@ namespace clawSoft.clawPDF.COM
         /// <param name="fileName">Specifies the location and the name of the converted file</param>
         private void LocationSetUp(string fileName)
         {
+            _isFinished = false;
+            IsSuccessful = false;
+            _workflow = null;
             if (fileName == null) return;
 
             var tmpPath = Path.GetDirectoryName(fileName);
@@ -381,46 +388,29 @@ namespace clawSoft.clawPDF.COM
         /// </summary>
         private void DoConversion()
         {
-            DisableIrrelevantProfileSettings();
-            _job.JobInfo.Metadata = _metadata;
-
             try
             {
-                if (JobInfo.SourceFiles.Count != 0)
+                DisableIrrelevantProfileSettings();
+                _job.JobInfo.Metadata = _metadata;
+                if (JobInfo.SourceFiles.Count == 0)
                 {
-                    Logger.Trace("COM: Creating workflow");
-
-                    _workflow = new ComWorkflow(_job, SettingsHelper.Settings);
-
-                    Logger.Trace("COM: Running workflow");
-                    _workflow.RunWorkflow();
-
-                    if (_workflow.WorkflowStep != WorkflowStep.Finished)
-                    {
-                        IsFinished = true;
-                        if (_workflow.WorkflowStep == WorkflowStep.AbortedByUser)
-                            Logger.Info("COM: The job '{0}' was aborted by the user.",
-                                _workflow.Job.JobInfo.Metadata.Title, _workflow.WorkflowStep);
-                        else
-                            Logger.Error("COM: The job '{0}' terminated at step {1} and did not end successfully.",
-                                _workflow.Job.JobInfo.Metadata.Title, _workflow.WorkflowStep);
-                    }
-                    else
-                    {
-                        IsFinished = true;
-                        IsSuccessful = true;
-                    }
-                }
-                else
-                {
-                    IsFinished = true;
                     Logger.Info("COM: JobInfo has no source files and will be skipped");
+                    return;
                 }
+
+                _workflow = new ComWorkflow(_job, SettingsHelper.Settings);
+                _workflow.RunWorkflow();
+                IsSuccessful = _workflow.WorkflowStep == WorkflowStep.Finished && _job.Success;
+                if (!IsSuccessful)
+                    Logger.Error("COM: The job terminated at step {0}.", _workflow.WorkflowStep);
             }
             catch (Exception e)
             {
-                IsFinished = true;
                 throw new COMException(e.Message);
+            }
+            finally
+            {
+                _isFinished = true;
             }
         }
 

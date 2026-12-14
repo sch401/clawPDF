@@ -283,6 +283,9 @@ namespace clawSoft.clawPDF.Core.Ghostscript.OutputDevices
             if (String == null)
                 return "()";
 
+            // PDFDocEncoding keeps plain ASCII fields readable by Ghostscript's XMP writer.
+            if (String.All(c => c >= ' ' && c <= '~'))
+                return "<" + BitConverter.ToString(Encoding.ASCII.GetBytes(String)).Replace("-", "") + ">";
             return "<FEFF" + BitConverter.ToString(Encoding.BigEndianUnicode.GetBytes(String)).Replace("-", "") + ">";
         }
 

@@ -16,6 +16,10 @@ class PrinterRegression
             Check(method, "CLAWPDF on Ne01:", "clawPDF");
             Check(method, "clawPDF 在 Ne01:", "clawPDF");
             Check(method, "clawPDFExtra", null);
+            Check(method, "clawPDF Office", null);
+            Check(method, "clawPDF Office on Ne02:", null);
+            Check(method, "clawPDF Archive 在 Ne05:", null);
+            Check(method, "clawPDF on Unrelated:", null);
             Check(method, "Microsoft Print to PDF", null);
             Check(method, "Microsoft Print to PDF on Ne00:", null);
             Console.WriteLine("PASS: clawPDF printer recognition, localized ports, empty input and other printers");

@@ -66,7 +66,7 @@ namespace clawSoft.clawPDF.COM
 
             printFileHelper.AddFile(path);
             printFileHelper.AllowDefaultPrinterSwitch = allowDefaultPrinterSwitch;
-            printFileHelper.PrintAll();
+            if (!printFileHelper.PrintAll()) throw new COMException("The document could not be submitted for conversion.");
         }
 
         /// <summary>
